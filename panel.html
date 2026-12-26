@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>HttpCat</title>
+<link rel="stylesheet" href="panel.css">
+<div id="toolbar">
+  <button id="start"><i style="color:#1a8f1a">▶</i> Start</button>
+  <button id="stop"><i style="color:#c00">■</i> Stop</button>
+  <button id="clear"><i>✖</i> Clear</button>
+  <span class="sep"></span>
+  <label><input type="checkbox" id="autoscroll" checked> Autoscroll</label>
+  <label id="onlyTabLabel"><input type="checkbox" id="onlyTab" checked> 이 탭만</label>
+  <span class="sep"></span>
+  <label>Filter: <input type="search" id="filter" placeholder="주소, 메서드, 타입, 상태"></label>
+  <span id="count"></span>
+  <button id="showBlocked">차단 목록 (<span id="blockedCount">0</span>)</button>
+  <button id="close" title="닫기">✕</button>
+</div>
+<div id="list">
+  <table>
+    <colgroup><col style="width:96px"><col style="width:58px"><col style="width:58px"><col style="width:68px"><col style="width:62px"><col style="width:76px"><col style="width:130px"><col><col style="width:52px"></colgroup>
+    <thead><tr><th>Started<th>Time<th>Sent<th>Received<th>Method<th>Result<th>Type<th>URL<th></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+<div id="splitter"></div>
+<div id="detail">
+  <div id="tabs">
+    <button data-view="headers">Headers</button>
+    <button data-view="cookies">Cookies</button>
+    <button data-view="query">Query String</button>
+    <button data-view="post">POST Data</button>
+    <button data-view="blocked">차단 목록</button>
+    <span id="actions">
+      <button id="blockHost"></button>
+      <button id="blockUrl">이 주소만 차단</button>
+      <button id="copyUrl">URL 복사</button>
+    </span>
+  </div>
+  <div id="view"></div>
+</div>
+<script src="panel.js"></script>
+</html>

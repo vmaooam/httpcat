@@ -1,0 +1,295 @@
+const $ = (id) => document.getElementById(id);
+const tabId = Number(new URLSearchParams(location.search).get("tab")) || null;
+const MAX_ENTRIES = 2000;
+
+const entries = new Map(); // id -> entry
+const rows = new Map(); // id -> tr
+let selected = null;
+let view = "headers";
+let port;
+
+// ---- 표시용 도우미 ----
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+const header = (list, name) => list?.find((h) => h.name.toLowerCase() === name)?.value;
+const headerText = (h) => h.value ?? new TextDecoder().decode(new Uint8Array(h.binaryValue));
+const decode = (s) => { try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch { return s; } };
+const pad = (n, len = 2) => String(n).padStart(len, "0");
+function clock(ms) {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+}
+function pairs(text) {
+  return text.split("&").filter(Boolean).map((p) => {
+    const i = p.indexOf("=");
+    return i < 0 ? [decode(p), ""] : [decode(p.slice(0, i)), decode(p.slice(i + 1))];
+  });
+}
+// 확장 API는 전송 바이트를 주지 않으므로 헤더 길이로 어림한다.
+const sentSize = (e) => e.reqHeaders?.reduce((n, h) => n + h.name.length + headerText(h).length + 4, 0);
+
+function cells(e) {
+  const type = (header(e.resHeaders, "content-type") || e.type).split(";")[0];
+  return [
+    clock(e.start),
+    e.end ? ((e.end - e.start) / 1000).toFixed(3) : "*",
+    sentSize(e) ?? "*",
+    e.cached ? "(cache)" : header(e.resHeaders, "content-length") ?? "*",
+    e.method,
+    e.error ? (e.error.includes("BLOCKED_BY_CLIENT") ? "차단됨" : "Error") : e.status ?? "*",
+    e.redirect ? "Redirect" : type,
+    e.url,
+  ];
+}
+
+// ---- 목록 ----
+function matches(e) {
+  if (tabId && $("onlyTab").checked && e.tabId !== tabId) return false;
+  const q = $("filter").value.trim().toLowerCase();
+  return !q || cells(e).slice(4).join(" ").toLowerCase().includes(q);
+}
+
+function paint(tr, e) {
+  tr.className = e.error ? "error" : e.redirect ? "redirect" : e.end ? "" : "pending";
+  tr.classList.toggle("selected", e.id === selected);
+  const values = cells(e);
+  if (!tr.children.length) {
+    for (const _ of values) tr.append(el("td"));
+    const btn = el("button", "차단");
+    btn.title = `${new URL(e.url).hostname} 전체 차단`;
+    btn.onclick = (ev) => { ev.stopPropagation(); blockHost(e); };
+    const td = el("td");
+    td.append(btn);
+    tr.append(td);
+    tr.onclick = () => select(e.id);
+  }
+  values.forEach((v, i) => { tr.children[i].textContent = v; });
+  tr.children[5].title = e.error || e.statusLine || "";
+  tr.children[7].title = e.url;
+}
+
+function put(e) {
+  entries.set(e.id, e);
+  let tr = rows.get(e.id);
+  if (matches(e)) {
+    if (!tr) {
+      tr = el("tr");
+      rows.set(e.id, tr);
+      // 필터 조건이 응답 후에야 맞을 수 있으므로 시작 순서를 지켜 끼워 넣는다.
+      let after = $("rows").lastElementChild;
+      while (after && Number(after.dataset.id) > e.id) after = after.previousElementSibling;
+      tr.dataset.id = e.id;
+      after ? after.after(tr) : $("rows").prepend(tr);
+    }
+    paint(tr, e);
+  } else if (tr) {
+    tr.remove();
+    rows.delete(e.id);
+  }
+  if (entries.size > MAX_ENTRIES) {
+    const old = entries.keys().next().value;
+    entries.delete(old);
+    rows.get(old)?.remove();
+    rows.delete(old);
+  }
+}
+
+let scheduled = false;
+function afterChange() {
+  if (scheduled) return;
+  scheduled = true;
+  setTimeout(() => {
+    scheduled = false;
+    $("count").textContent = `${rows.size} / ${entries.size}`;
+    if ($("autoscroll").checked) $("list").scrollTop = $("list").scrollHeight;
+  }, 50);
+}
+
+function rebuild() {
+  $("rows").replaceChildren();
+  rows.clear();
+  for (const e of [...entries.values()]) put(e);
+  afterChange();
+}
+
+function select(id) {
+  rows.get(selected)?.classList.remove("selected");
+  selected = id;
+  rows.get(id)?.classList.add("selected");
+  if (view === "blocked") view = "headers";
+  renderDetail();
+}
+
+// ---- 상세 ----
+function table(heads, data, empty) {
+  const box = el("div");
+  const t = el("table");
+  const tr = el("tr");
+  heads.forEach((h) => tr.append(el("th", h)));
+  const thead = el("thead");
+  thead.append(tr);
+  t.append(thead);
+  for (const row of data) {
+    const r = el("tr");
+    row.forEach((c) => {
+      const td = el("td");
+      td.append(c);
+      r.append(td);
+    });
+    t.append(r);
+  }
+  box.append(t);
+  if (!data.length) box.append(el("p", empty));
+  return box;
+}
+
+const views = {
+  headers(e) {
+    const u = new URL(e.url);
+    const list = (hs) => (hs || []).map((h) => [h.name, headerText(h)]);
+    const req = [["(Request-Line)", `${e.method} ${u.pathname}${u.search}`], ...list(e.reqHeaders)];
+    const res = list(e.resHeaders);
+    if (e.statusLine) res.unshift(["(Status-Line)", e.statusLine]);
+    if (e.error) res.unshift(["(Error)", e.error]);
+    return [table(["Request Header", "Value"], req), table(["Response Header", "Value"], res, "응답 없음")];
+  },
+  cookies(e) {
+    const split = (s) => {
+      const i = s.indexOf("=");
+      return i < 0 ? ["", s.trim()] : [s.slice(0, i).trim(), s.slice(i + 1).trim()];
+    };
+    const sent = (header(e.reqHeaders, "cookie") || "").split(";").filter((s) => s.trim()).map(split);
+    const got = (e.resHeaders || []).filter((h) => h.name.toLowerCase() === "set-cookie")
+      .flatMap((h) => headerText(h).split("\n")).map(split);
+    return [
+      table(["Cookies Sent", "Value"], sent, "보낸 쿠키 없음"),
+      table(["Cookies Received", "Value"], got, "받은 쿠키 없음"),
+    ];
+  },
+  query(e) {
+    return [table(["Parameter", "Value"], pairs(new URL(e.url).search.slice(1)), "쿼리 문자열 없음")];
+  },
+  post(e) {
+    if (!e.body) return [el("p", "POST 데이터 없음")];
+    if (e.body.form) {
+      const data = Object.entries(e.body.form).flatMap(([k, vs]) => vs.map((v) => [k, String(v)]));
+      return [table(["Parameter", "Value"], data, "")];
+    }
+    const box = el("div");
+    box.append(el("pre", e.body.text));
+    return [box];
+  },
+};
+
+async function renderDetail() {
+  document.querySelectorAll("#tabs > button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+  const e = entries.get(selected);
+  $("actions").style.display = e && view !== "blocked" ? "" : "none";
+  if (e) $("blockHost").textContent = `${new URL(e.url).hostname} 차단`;
+  if (view === "blocked") return renderBlocked();
+  $("view").replaceChildren(...(e ? views[view](e) : [el("p", "위 목록에서 요청을 선택하세요.")]));
+}
+
+// ---- 차단 (declarativeNetRequest 동적 규칙이라 브라우저를 껐다 켜도 유지된다) ----
+const dnr = chrome.declarativeNetRequest;
+
+async function addRule(condition) {
+  const rules = await dnr.getDynamicRules();
+  const key = (c) => c.requestDomains?.[0] ?? c.urlFilter;
+  if (rules.some((r) => key(r.condition) === key(condition))) return;
+  const id = Math.max(0, ...rules.map((r) => r.id)) + 1;
+  await dnr.updateDynamicRules({ addRules: [{ id, action: { type: "block" }, condition }] });
+}
+const blockHost = (e) => addRule({ requestDomains: [new URL(e.url).hostname] }).then(refreshBlocked);
+function blockUrl(e) {
+  const u = new URL(e.url);
+  return addRule({ urlFilter: `|${u.origin}${u.pathname}` }).then(refreshBlocked);
+}
+
+async function refreshBlocked() {
+  $("blockedCount").textContent = (await dnr.getDynamicRules()).length;
+  if (view === "blocked") renderBlocked();
+}
+
+async function renderBlocked() {
+  const rules = await dnr.getDynamicRules();
+  if (view !== "blocked") return;
+  const data = rules.map((r) => {
+    const btn = el("button", "해제");
+    btn.style.borderColor = "#bbb";
+    btn.onclick = () => dnr.updateDynamicRules({ removeRuleIds: [r.id] }).then(refreshBlocked);
+    const c = r.condition;
+    return [c.requestDomains ? `${c.requestDomains[0]} (하위 도메인 포함)` : c.urlFilter.slice(1), btn];
+  });
+  const t = table(["차단 대상", ""], data, "차단한 항목 없음");
+  t.querySelector("th").style.width = "80%";
+  $("view").replaceChildren(t);
+}
+
+// ---- 연결 및 버튼 ----
+function connect() {
+  port = chrome.runtime.connect();
+  port.onMessage.addListener((msg) => {
+    if (msg.type === "init") {
+      entries.clear();
+      msg.entries.forEach((e) => entries.set(e.id, e));
+      rebuild();
+      showRecording(msg.recording);
+    }
+    if (msg.type === "recording") showRecording(msg.recording);
+    if (msg.type === "clear") {
+      entries.clear();
+      selected = null;
+      rebuild();
+      renderDetail();
+    }
+    if (msg.type === "entry") {
+      put(msg.entry);
+      afterChange();
+      if (msg.entry.id === selected && view !== "blocked") renderDetail();
+    }
+  });
+  port.onDisconnect.addListener(() => setTimeout(connect, 300));
+}
+function showRecording(on) {
+  $("start").disabled = on;
+  $("stop").disabled = !on;
+}
+const send = (type) => port.postMessage({ type, tabId });
+
+$("start").onclick = () => send("start");
+$("stop").onclick = () => send("stop");
+$("clear").onclick = () => send("clear");
+$("close").onclick = () => (tabId ? send("close") : window.close());
+$("filter").oninput = rebuild;
+$("onlyTab").onchange = rebuild;
+$("onlyTabLabel").style.display = tabId ? "" : "none";
+document.querySelectorAll("#tabs > button").forEach((b) => {
+  b.onclick = () => { view = b.dataset.view; renderDetail(); };
+});
+$("showBlocked").onclick = () => { view = "blocked"; renderDetail(); };
+$("blockHost").onclick = () => blockHost(entries.get(selected));
+$("blockUrl").onclick = () => blockUrl(entries.get(selected));
+$("copyUrl").onclick = () => {
+  // 삽입된 iframe에서는 navigator.clipboard가 막히므로 execCommand를 쓴다.
+  const t = el("textarea", entries.get(selected).url);
+  document.body.append(t);
+  t.select();
+  document.execCommand("copy");
+  t.remove();
+};
+$("splitter").onpointerdown = (e) => {
+  $("splitter").setPointerCapture(e.pointerId);
+  $("splitter").onpointermove = (m) => {
+    $("detail").style.height = Math.max(50, Math.min(innerHeight - m.clientY, innerHeight - 90)) + "px";
+  };
+  $("splitter").onlostpointercapture = () => { $("splitter").onpointermove = null; };
+};
+
+connect();
+refreshBlocked();
+renderDetail();
