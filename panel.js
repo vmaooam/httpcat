@@ -194,7 +194,7 @@ const views = {
     if (!b) return [el("p", "기록된 본문이 없습니다. 하단 패널에서 \"본문 기록\"을 켜고 페이지를 새로고침하세요.")];
     const box = el("div");
     if (b.tooBig) box.append(el("p", "본문이 너무 커서 " + (b.base64 ? "표시하지 않습니다." : "앞부분만 표시합니다.")));
-    if (!b.base64) box.append(b.text ? el("pre", b.text) : el("p", "빈 응답"));
+    if (!b.base64) box.append(b.text ? el("pre", $("pretty").checked ? prettyJson(b.text) : b.text) : el("p", "빈 응답"));
     else if (b.text && b.mime.startsWith("image/")) {
       const img = el("img");
       img.src = `data:${b.mime};base64,${b.text}`;
@@ -204,13 +204,70 @@ const views = {
   },
 };
 
+// JSON.parse로 다시 만들면 큰 숫자(상품 번호 등)가 바뀔 수 있어, 원문을 그대로 두고 줄바꿈만 넣는다.
+function prettyJson(text) {
+  if (!/^\s*[{[]/.test(text)) return text;
+  try { JSON.parse(text); } catch { return text; }
+  let out = "";
+  let depth = 0;
+  let prev = "";
+  const newline = () => "\n" + "  ".repeat(depth);
+  for (const t of text.match(/"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\],:]|[^\s{}[\],:"]+/g)) {
+    const closing = t === "}" || t === "]";
+    const opened = prev === "{" || prev === "[";
+    if (closing) depth--;
+    if (closing !== opened && (closing || opened)) out += newline();
+    out += t;
+    if (t === "{" || t === "[") depth++;
+    if (t === ",") out += newline();
+    if (t === ":") out += " ";
+    prev = t;
+  }
+  return out;
+}
+
+// ---- 본문 검색 ----
+const MAX_FOUND = 5000;
+let found = [];
+let current = 0;
+
+function find() {
+  found = [];
+  current = 0;
+  const q = $("find").value;
+  const node = view === "content" ? $("view").querySelector("pre")?.firstChild : null;
+  if (q && node) {
+    for (const m of node.data.matchAll(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"))) {
+      const r = new Range();
+      r.setStart(node, m.index);
+      r.setEnd(node, m.index + m[0].length);
+      if (found.push(r) === MAX_FOUND) break;
+    }
+  }
+  CSS.highlights.set("found", new Highlight(...found));
+  showFound(0);
+}
+
+function showFound(step) {
+  const n = found.length;
+  current = n ? (current + step + n) % n : 0;
+  CSS.highlights.set("current", new Highlight(...found.slice(current, current + 1)));
+  CSS.highlights.get("current").priority = 1;
+  $("findCount").textContent = !$("find").value ? "" : n ? `${current + 1} / ${n}${n === MAX_FOUND ? "+" : ""}` : "없음";
+  if (!n) return;
+  const box = $("view").firstElementChild;
+  box.scrollTop += found[current].getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2;
+}
+
 async function renderDetail() {
   document.querySelectorAll("#tabs > button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   const e = entries.get(selected);
   $("actions").style.display = e && view !== "blocked" ? "" : "none";
   if (e) $("blockHost").textContent = `${new URL(e.url).hostname} 차단`;
+  $("contentBar").style.display = view === "content" ? "" : "none";
   if (view === "blocked") return renderBlocked();
   $("view").replaceChildren(...(e ? views[view](e) : [el("p", "위 목록에서 요청을 선택하세요.")]));
+  find();
 }
 
 // ---- 차단 (declarativeNetRequest 동적 규칙이라 브라우저를 껐다 켜도 유지된다) ----
@@ -309,6 +366,11 @@ document.querySelectorAll("#tabs > button").forEach((b) => {
 $("showBlocked").onclick = () => { view = "blocked"; renderDetail(); };
 $("blockHost").onclick = () => blockHost(entries.get(selected));
 $("blockUrl").onclick = () => blockUrl(entries.get(selected));
+$("find").oninput = find;
+$("find").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) showFound(e.shiftKey ? -1 : 1); };
+$("findPrev").onclick = () => showFound(-1);
+$("findNext").onclick = () => showFound(1);
+$("pretty").onchange = renderDetail;
 $("copyUrl").onclick = () => {
   // 삽입된 iframe에서는 navigator.clipboard가 막히므로 execCommand를 쓴다.
   const t = el("textarea", entries.get(selected).url);

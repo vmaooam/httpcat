@@ -32,6 +32,11 @@ td { padding: 1px 5px; overflow: hidden; text-overflow: ellipsis; white-space: n
 #actions { margin-left: auto; display: flex; gap: 3px; padding-bottom: 2px; }
 #actions button { border-color: #bbb; background: #fafafa; }
 #blockHost, #blockUrl { color: #c00; }
+#contentBar { display: flex; align-items: center; gap: 3px; padding: 2px 4px; border-bottom: 1px solid #ccc; flex: none; }
+#contentBar label { display: flex; align-items: center; gap: 3px; margin-left: auto; }
+#find { width: 220px; border: 1px solid #aaa; padding: 1px 4px; }
+::highlight(found) { background: #ffeb3b; }
+::highlight(current) { background: #ff9632; }
 #view { flex: 1; min-height: 0; overflow: auto; background: #fff; display: flex; }
 #view > div { flex: 1 1 0; min-width: 0; overflow: auto; border-right: 1px solid #bbb; }
 #view td { white-space: pre-wrap; word-break: break-all; vertical-align: top; border-bottom: 1px solid #eee; user-select: text; }
