@@ -48,7 +48,7 @@ const listeners = [
     };
     active.set(d.requestId, entry);
     entries.push(entry);
-    if (entries.length > MAX_ENTRIES) entries.shift();
+    if (entries.length > MAX_ENTRIES) bodies.delete(entries.shift().id);
     broadcast({ type: "entry", entry });
   }],
   ["onSendHeaders", ["requestHeaders", "extraHeaders"], (d) => update(d, { reqHeaders: d.requestHeaders })],
@@ -71,6 +71,7 @@ function setRecording(on) {
     else chrome.webRequest[name].addListener(fn, FILTER);
   }
   if (!on) active.clear();
+  syncDebugger();
   chrome.action.setBadgeText({ text: on ? "●" : "" });
   chrome.action.setBadgeBackgroundColor({ color: "#c00" });
   broadcast({ type: "recording", recording });
@@ -85,11 +86,122 @@ chrome.runtime.onConnect.addListener((port) => {
     if (msg.type === "clear") {
       entries = [];
       active.clear();
+      bodies.clear();
       broadcast({ type: "clear" });
     }
     if (msg.type === "close") hidePanel(msg.tabId);
+    if (msg.type === "capture") {
+      msg.on ? captureTabs.add(msg.tabId) : captureTabs.delete(msg.tabId);
+      syncDebugger();
+    }
+    if (msg.type === "getBody") port.postMessage({ type: "body", id: msg.id, body: bodies.get(msg.id) });
   });
-  port.postMessage({ type: "init", entries, recording });
+  port.postMessage({ type: "init", entries, recording, captureTabs: [...captureTabs] });
+});
+
+// ---- 응답 본문 ----
+// webRequest는 본문을 주지 않아 debugger API로 읽는다. 연결된 동안 크롬이 경고 띠를 띄우므로
+// "본문 기록"을 켠 탭에만, 기록 중일 때만 연결한다.
+const MAX_CONTENT = 2_000_000; // 본문 하나의 최대 글자 수
+const MAX_TOTAL = 50_000_000; // 전체 합계
+const bodies = new Map(); // entry.id -> { text, base64, mime, size }
+const captureTabs = new Set(); // 본문 기록을 켠 탭
+const attached = new Set();
+const cdpRequests = new Map(); // CDP 요청 -> { url, method, start, mime }
+
+async function syncDebugger() {
+  for (const tabId of new Set([...captureTabs, ...attached])) {
+    const want = recording && captureTabs.has(tabId);
+    if (want === attached.has(tabId)) continue;
+    if (!want) {
+      attached.delete(tabId);
+      chrome.debugger.detach({ tabId }).catch(() => {});
+      continue;
+    }
+    attached.add(tabId);
+    try {
+      await chrome.debugger.attach({ tabId }, "1.3");
+      await enableNetwork({ tabId });
+    } catch (err) {
+      stopCapture(tabId, err.message);
+    }
+  }
+  broadcast({ type: "capture", tabs: [...captureTabs] });
+}
+
+function stopCapture(tabId, reason) {
+  attached.delete(tabId);
+  captureTabs.delete(tabId);
+  broadcast({ type: "capture", tabs: [...captureTabs], tabId, reason });
+}
+
+async function enableNetwork(target) {
+  await chrome.debugger.sendCommand(target, "Network.enable");
+  // 다른 사이트의 iframe은 별도 세션이라 따로 연결해야 한다.
+  await chrome.debugger.sendCommand(target, "Target.setAutoAttach", {
+    autoAttach: true, waitForDebuggerOnStart: false, flatten: true,
+  });
+}
+
+// CDP와 webRequest는 요청 번호가 달라서 탭, 주소, 메서드, 시작 시각으로 짝을 찾는다.
+function findEntry(tabId, req) {
+  let best = null;
+  for (const e of entries) {
+    if (e.tabId !== tabId || e.redirect || bodies.has(e.id)) continue;
+    if (e.method !== req.method || e.url.split("#")[0] !== req.url) continue;
+    if (!best || Math.abs(e.start - req.start) < Math.abs(best.start - req.start)) best = e;
+  }
+  return best && Math.abs(best.start - req.start) < 2000 ? best : null;
+}
+
+function saveBody(entry, body) {
+  bodies.set(entry.id, body);
+  let total = 0;
+  for (const b of bodies.values()) total += b.text.length;
+  for (const [id, b] of bodies) {
+    if (total <= MAX_TOTAL) break;
+    total -= b.text.length;
+    bodies.delete(id);
+  }
+  broadcast({ type: "bodyReady", id: entry.id });
+}
+
+chrome.debugger.onEvent.addListener(async (source, method, p) => {
+  const { tabId } = source;
+  if (!attached.has(tabId)) return;
+  if (method === "Target.attachedToTarget") {
+    enableNetwork({ tabId, sessionId: p.sessionId }).catch(() => {});
+    return;
+  }
+  const key = `${tabId}/${source.sessionId ?? ""}/${p.requestId}`;
+  if (method === "Network.requestWillBeSent") {
+    cdpRequests.set(key, { url: p.request.url, method: p.request.method, start: p.wallTime * 1000 });
+  } else if (method === "Network.responseReceived") {
+    const req = cdpRequests.get(key);
+    if (req) req.mime = p.response.mimeType;
+  } else if (method === "Network.loadingFailed" || method === "Network.requestServedFromCache") {
+    cdpRequests.delete(key); // 메모리 캐시는 webRequest 목록에도 나오지 않는다.
+  } else if (method === "Network.loadingFinished") {
+    const req = cdpRequests.get(key);
+    cdpRequests.delete(key);
+    if (!req) return;
+    try {
+      const r = await chrome.debugger.sendCommand(source, "Network.getResponseBody", { requestId: p.requestId });
+      const entry = findEntry(tabId, req);
+      if (!entry) return;
+      const size = r.body.length;
+      const tooBig = size > MAX_CONTENT;
+      const text = !tooBig ? r.body : r.base64Encoded ? "" : r.body.slice(0, MAX_CONTENT);
+      saveBody(entry, { text, base64: r.base64Encoded, mime: req.mime || "", size, tooBig });
+    } catch {
+      // 페이지를 떠나면 크롬이 본문을 먼저 버리기도 한다.
+    }
+  }
+});
+
+chrome.debugger.onDetach.addListener((source, reason) => {
+  // 우리가 끊은 경우는 이미 attached에서 빠져 있다.
+  if (attached.has(source.tabId)) stopCapture(source.tabId, reason);
 });
 
 // ---- 하단 패널 ----
@@ -146,6 +258,8 @@ async function showPanel(tabId) {
 
 function hidePanel(tabId) {
   openTabs.delete(tabId);
+  captureTabs.delete(tabId);
+  syncDebugger();
   chrome.scripting.executeScript({ target: { tabId }, func: removePanel }).catch(() => {});
 }
 

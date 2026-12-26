@@ -37,4 +37,5 @@ td { padding: 1px 5px; overflow: hidden; text-overflow: ellipsis; white-space: n
 #view td { white-space: pre-wrap; word-break: break-all; vertical-align: top; border-bottom: 1px solid #eee; user-select: text; }
 #view td:first-child, #view th:first-child { width: 32%; }
 #view pre { margin: 0; padding: 5px; white-space: pre-wrap; word-break: break-all; }
+#view img { max-width: 100%; padding: 5px; }
 #view p { margin: 0; padding: 6px; color: #777; }

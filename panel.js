@@ -7,6 +7,7 @@ const rows = new Map(); // id -> tr
 let selected = null;
 let view = "headers";
 let port;
+let body = null; // 마지막으로 받은 { id, body }
 
 // ---- 표시용 도우미 ----
 function el(tag, text, cls) {
@@ -183,6 +184,24 @@ const views = {
     box.append(el("pre", e.body.text));
     return [box];
   },
+  content(e) {
+    if (body?.id !== e.id) {
+      port.postMessage({ type: "getBody", id: e.id });
+      return [];
+    }
+    const b = body.body;
+    if (e.redirect) return [el("p", "리다이렉트 응답은 본문을 읽을 수 없습니다.")];
+    if (!b) return [el("p", "기록된 본문이 없습니다. 하단 패널에서 \"본문 기록\"을 켜고 페이지를 새로고침하세요.")];
+    const box = el("div");
+    if (b.tooBig) box.append(el("p", "본문이 너무 커서 " + (b.base64 ? "표시하지 않습니다." : "앞부분만 표시합니다.")));
+    if (!b.base64) box.append(b.text ? el("pre", b.text) : el("p", "빈 응답"));
+    else if (b.text && b.mime.startsWith("image/")) {
+      const img = el("img");
+      img.src = `data:${b.mime};base64,${b.text}`;
+      box.append(img);
+    } else if (b.text) box.append(el("p", `텍스트가 아닌 데이터 (${b.mime}, 약 ${Math.round((b.size * 3) / 4096)} KB)`));
+    return [box];
+  },
 };
 
 async function renderDetail() {
@@ -239,10 +258,24 @@ function connect() {
       msg.entries.forEach((e) => entries.set(e.id, e));
       rebuild();
       showRecording(msg.recording);
+      $("capture").checked = msg.captureTabs.includes(tabId);
     }
     if (msg.type === "recording") showRecording(msg.recording);
+    if (msg.type === "capture") {
+      $("capture").checked = msg.tabs.includes(tabId);
+      if (msg.reason && msg.tabId === tabId) $("captureLabel").title = `본문 기록이 꺼졌습니다: ${msg.reason}`;
+    }
+    if (msg.type === "body" && msg.id === selected) {
+      body = msg;
+      if (view === "content") renderDetail();
+    }
+    if (msg.type === "bodyReady" && msg.id === selected) {
+      body = null;
+      if (view === "content") renderDetail();
+    }
     if (msg.type === "clear") {
       entries.clear();
+      body = null;
       selected = null;
       rebuild();
       renderDetail();
@@ -250,7 +283,7 @@ function connect() {
     if (msg.type === "entry") {
       put(msg.entry);
       afterChange();
-      if (msg.entry.id === selected && view !== "blocked") renderDetail();
+      if (msg.entry.id === selected && view !== "blocked" && view !== "content") renderDetail();
     }
   });
   port.onDisconnect.addListener(() => setTimeout(connect, 300));
@@ -268,6 +301,8 @@ $("close").onclick = () => (tabId ? send("close") : window.close());
 $("filter").oninput = rebuild;
 $("onlyTab").onchange = rebuild;
 $("onlyTabLabel").style.display = tabId ? "" : "none";
+$("capture").onchange = () => port.postMessage({ type: "capture", tabId, on: $("capture").checked });
+$("captureLabel").style.display = tabId ? "" : "none";
 document.querySelectorAll("#tabs > button").forEach((b) => {
   b.onclick = () => { view = b.dataset.view; renderDetail(); };
 });

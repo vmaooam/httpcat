@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "HttpCat",
-  "version": "1.0",
+  "version": "1.1",
   "description": "페이지 하단에서 HTTP 요청, 헤더, 쿠키, POST 데이터를 보고 도메인을 차단합니다.",
-  "minimum_chrome_version": "116",
-  "permissions": ["webRequest", "declarativeNetRequest", "scripting", "storage"],
+  "minimum_chrome_version": "125",
+  "permissions": ["webRequest", "debugger", "declarativeNetRequest", "scripting", "storage"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js" },
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },

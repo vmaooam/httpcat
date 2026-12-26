@@ -10,6 +10,7 @@
   <span class="sep"></span>
   <label><input type="checkbox" id="autoscroll" checked> Autoscroll</label>
   <label id="onlyTabLabel"><input type="checkbox" id="onlyTab" checked> 이 탭만</label>
+  <label id="captureLabel" title="켜 두는 동안 크롬이 디버깅 경고 띠를 표시합니다"><input type="checkbox" id="capture"> 본문 기록</label>
   <span class="sep"></span>
   <label>Filter: <input type="search" id="filter" placeholder="주소, 메서드, 타입, 상태"></label>
   <span id="count"></span>
@@ -30,6 +31,7 @@
     <button data-view="cookies">Cookies</button>
     <button data-view="query">Query String</button>
     <button data-view="post">POST Data</button>
+    <button data-view="content">Content</button>
     <button data-view="blocked">차단 목록</button>
     <span id="actions">
       <button id="blockHost"></button>
