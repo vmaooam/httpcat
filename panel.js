@@ -1,11 +1,13 @@
 const $ = (id) => document.getElementById(id);
 const tabId = Number(new URLSearchParams(location.search).get("tab")) || null;
+const inWindow = new URLSearchParams(location.search).has("win");
 const MAX_ENTRIES = 2000;
 
 const entries = new Map(); // id -> entry
 const rows = new Map(); // id -> tr
 let selected = null;
 let view = "headers";
+let blockRules = [];
 let port;
 let body = null; // 마지막으로 받은 { id, body }
 
@@ -61,14 +63,22 @@ function paint(tr, e) {
   if (!tr.children.length) {
     for (const _ of values) tr.append(el("td"));
     const btn = el("button", "차단");
-    btn.title = `${new URL(e.url).hostname} 전체 차단`;
-    btn.onclick = (ev) => { ev.stopPropagation(); blockHost(e); };
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      const on = blockedBy(e);
+      on.length ? unblock(on) : blockHost(e);
+    };
     const td = el("td");
     td.append(btn);
     tr.append(td);
     tr.onclick = () => select(e.id);
   }
   values.forEach((v, i) => { tr.children[i].textContent = v; });
+  const on = blockedBy(e);
+  const btn = tr.lastElementChild.firstElementChild;
+  btn.classList.toggle("on", on.length > 0);
+  btn.textContent = on.length ? "차단됨" : "차단";
+  btn.title = on.length ? `누르면 해제: ${on.map(ruleTarget).join(", ")}` : `${new URL(e.url).hostname} 전체 차단`;
   tr.children[5].title = e.error || e.statusLine || "";
   tr.children[7].title = e.url;
 }
@@ -272,6 +282,13 @@ async function renderDetail() {
 
 // ---- 차단 (declarativeNetRequest 동적 규칙이라 브라우저를 껐다 켜도 유지된다) ----
 const dnr = chrome.declarativeNetRequest;
+const ruleTarget = ({ condition: c }) => c.requestDomains?.[0] ?? c.urlFilter.slice(1);
+const unblock = (list) => dnr.updateDynamicRules({ removeRuleIds: list.map((r) => r.id) }).then(refreshBlocked);
+
+function blockedBy(e) {
+  const host = "." + new URL(e.url).hostname;
+  return blockRules.filter((r) => (r.condition.requestDomains ? host.endsWith("." + ruleTarget(r)) : e.url.startsWith(ruleTarget(r))));
+}
 
 async function addRule(condition) {
   const rules = await dnr.getDynamicRules();
@@ -287,7 +304,9 @@ function blockUrl(e) {
 }
 
 async function refreshBlocked() {
-  $("blockedCount").textContent = (await dnr.getDynamicRules()).length;
+  blockRules = await dnr.getDynamicRules();
+  $("blockedCount").textContent = blockRules.length;
+  for (const [id, tr] of rows) paint(tr, entries.get(id));
   if (view === "blocked") renderBlocked();
 }
 
@@ -297,7 +316,7 @@ async function renderBlocked() {
   const data = rules.map((r) => {
     const btn = el("button", "해제");
     btn.style.borderColor = "#bbb";
-    btn.onclick = () => dnr.updateDynamicRules({ removeRuleIds: [r.id] }).then(refreshBlocked);
+    btn.onclick = () => unblock([r]);
     const c = r.condition;
     return [c.requestDomains ? `${c.requestDomains[0]} (하위 도메인 포함)` : c.urlFilter.slice(1), btn];
   });
@@ -354,7 +373,15 @@ const send = (type) => port.postMessage({ type, tabId });
 $("start").onclick = () => send("start");
 $("stop").onclick = () => send("stop");
 $("clear").onclick = () => send("clear");
-$("close").onclick = () => (tabId ? send("close") : window.close());
+$("close").onclick = () => (inWindow ? window.close() : send("close"));
+$("detach").style.display = inWindow ? "none" : "";
+$("detach").onclick = () => send("detach");
+if (inWindow) {
+  // 창이 여러 개일 때 어느 탭의 창인지 알 수 있게 제목에 표시한다.
+  const setTitle = (tab) => { document.title = `HttpCat - ${tab.title || "새 탭"}`; };
+  chrome.tabs.get(tabId).then(setTitle, () => {});
+  chrome.tabs.onUpdated.addListener((id, _info, tab) => { if (id === tabId) setTitle(tab); });
+}
 $("filter").oninput = rebuild;
 $("onlyTab").onchange = rebuild;
 $("onlyTabLabel").style.display = tabId ? "" : "none";

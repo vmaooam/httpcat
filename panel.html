@@ -8,18 +8,18 @@
   <button id="stop"><i style="color:#c00">■</i> Stop</button>
   <button id="clear"><i>✖</i> Clear</button>
   <span class="sep"></span>
+  <label>Filter: <input type="search" id="filter" placeholder="주소, 메서드, 타입, 상태"></label>
   <label><input type="checkbox" id="autoscroll" checked> Autoscroll</label>
   <label id="onlyTabLabel"><input type="checkbox" id="onlyTab" checked> 이 탭만</label>
   <label id="captureLabel" title="켜 두는 동안 크롬이 디버깅 경고 띠를 표시합니다"><input type="checkbox" id="capture"> 본문 기록</label>
-  <span class="sep"></span>
-  <label>Filter: <input type="search" id="filter" placeholder="주소, 메서드, 타입, 상태"></label>
   <span id="count"></span>
   <button id="showBlocked">차단 목록 (<span id="blockedCount">0</span>)</button>
+  <button id="detach" title="독립창으로 열기"><svg viewBox="0 0 16 16" width="16" height="16"><path class="back" d="M1.5 1.5h9v8h-9z"/><path class="bar" d="M1.5 1.5h9v2h-9z"/><path class="back" d="M5.5 6.5h9v8h-9z"/><path class="bar" d="M5.5 6.5h9v2h-9z"/></svg></button>
   <button id="close" title="닫기">✕</button>
 </div>
 <div id="list">
   <table>
-    <colgroup><col style="width:96px"><col style="width:58px"><col style="width:58px"><col style="width:68px"><col style="width:62px"><col style="width:76px"><col style="width:130px"><col><col style="width:52px"></colgroup>
+    <colgroup><col style="width:96px"><col style="width:58px"><col style="width:58px"><col style="width:68px"><col style="width:62px"><col style="width:76px"><col style="width:130px"><col><col style="width:60px"></colgroup>
     <thead><tr><th>Started<th>Time<th>Sent<th>Received<th>Method<th>Result<th>Type<th>URL<th></thead>
     <tbody id="rows"></tbody>
   </table>

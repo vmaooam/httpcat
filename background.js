@@ -8,11 +8,12 @@ let entries = [];
 let nextId = 1;
 const active = new Map(); // requestId -> entry
 const openTabs = new Set(); // 하단 패널이 열린 탭
+const windows = new Map(); // tabId -> 그 탭의 독립창 windowId
 const ports = new Set();
 
 // 서비스 워커가 30초 유휴로 종료되면 기록이 날아가므로, 필요한 동안만 깨워 둔다.
 setInterval(() => {
-  if (recording || entries.length || openTabs.size) chrome.runtime.getPlatformInfo();
+  if (recording || entries.length || openTabs.size || windows.size) chrome.runtime.getPlatformInfo();
 }, 20_000);
 
 function broadcast(msg) {
@@ -90,6 +91,10 @@ chrome.runtime.onConnect.addListener((port) => {
       broadcast({ type: "clear" });
     }
     if (msg.type === "close") hidePanel(msg.tabId);
+    if (msg.type === "detach") {
+      hidePanel(msg.tabId, true);
+      openWindow(msg.tabId);
+    }
     if (msg.type === "capture") {
       msg.on ? captureTabs.add(msg.tabId) : captureTabs.delete(msg.tabId);
       syncDebugger();
@@ -123,7 +128,10 @@ async function syncDebugger() {
       await chrome.debugger.attach({ tabId }, "1.3");
       await enableNetwork({ tabId });
     } catch (err) {
-      stopCapture(tabId, err.message);
+      // 새 탭 같은 빈 화면에는 연결할 수 없다. 체크는 유지하고 사이트가 열리면 다시 연결한다.
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (tab && !/^https?:/.test(tab.url || "")) attached.delete(tabId);
+      else stopCapture(tabId, err.message);
     }
   }
   broadcast({ type: "capture", tabs: [...captureTabs] });
@@ -256,26 +264,41 @@ async function showPanel(tabId) {
   });
 }
 
-function hidePanel(tabId) {
+function hidePanel(tabId, keepCapture) {
   openTabs.delete(tabId);
-  captureTabs.delete(tabId);
+  if (!keepCapture) captureTabs.delete(tabId);
   syncDebugger();
   chrome.scripting.executeScript({ target: { tabId }, func: removePanel }).catch(() => {});
 }
 
+async function openWindow(tabId) {
+  const win = await chrome.windows.create({ url: `panel.html?tab=${tabId}&win=1`, type: "popup", width: 1100, height: 600 });
+  windows.set(tabId, win.id);
+}
+
 async function toggle(tab) {
+  if (windows.has(tab.id)) return chrome.windows.update(windows.get(tab.id), { focused: true });
   if (openTabs.has(tab.id)) return hidePanel(tab.id);
   try {
     await showPanel(tab.id);
     openTabs.add(tab.id);
   } catch {
-    // chrome:// 나 웹스토어처럼 삽입이 금지된 페이지는 별도 창으로 연다.
-    chrome.windows.create({ url: "panel.html", type: "popup", width: 1100, height: 500 });
+    // chrome:// 나 웹스토어처럼 삽입이 금지된 페이지는 독립창으로 연다.
+    openWindow(tab.id);
   }
 }
 
 chrome.action.onClicked.addListener(toggle);
+chrome.windows.onRemoved.addListener((id) => {
+  for (const [tabId, winId] of windows) {
+    if (winId !== id) continue;
+    windows.delete(tabId);
+    captureTabs.delete(tabId);
+    syncDebugger();
+  }
+});
 chrome.tabs.onRemoved.addListener((tabId) => openTabs.delete(tabId));
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (info.status && openTabs.has(tabId)) showPanel(tabId).catch(() => {});
+  if (info.status === "loading" && captureTabs.has(tabId) && !attached.has(tabId)) syncDebugger();
 });
