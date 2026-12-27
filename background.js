@@ -111,6 +111,8 @@ chrome.runtime.onConnect.addListener((port) => {
 const MANIFEST_URL = "https://raw.githubusercontent.com/vmaooam/httpcat/main/manifest.json";
 const DAY = 24 * 60 * 60 * 1000;
 const VERSION = chrome.runtime.getManifest().version;
+// 스토어용 패키지에는 update.bat이 없다. 그쪽은 스토어가 업데이트하므로 아래 기능을 쓰지 않는다.
+const selfUpdate = fetch(chrome.runtime.getURL("update.bat")).then((r) => r.ok, () => false);
 
 function isNewer(a, b) {
   const [x, y] = [a, b].map((v) => v.split(".").map(Number));
@@ -121,6 +123,7 @@ function isNewer(a, b) {
 }
 
 async function checkUpdate(port) {
+  if (!(await selfUpdate)) return;
   let { latest = VERSION, checkedAt = 0 } = await chrome.storage.local.get(["latest", "checkedAt"]);
   if (Date.now() - checkedAt > DAY) {
     try {
@@ -135,6 +138,7 @@ async function checkUpdate(port) {
 
 // 폴더의 파일이 바뀌었으면 스스로 새로고침하고, 열려 있던 패널을 다시 띄운다.
 async function reloadIfUpdated() {
+  if (!(await selfUpdate)) return;
   const res = await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" }).catch(() => null);
   const disk = await res?.json().catch(() => null);
   if (!disk || disk.version === VERSION) return;
