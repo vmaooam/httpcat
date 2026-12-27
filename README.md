@@ -2,7 +2,7 @@
 
 페이지 하단 패널에서 HTTP 요청을 실시간으로 보고, 광고 도메인을 바로 차단하는 크롬 확장입니다. 예전 파이어폭스 확장 HttpFox의 사용감을 참고해 새로 작성했으며, HttpFox와는 관련이 없습니다.
 
-![네이버 첫 화면 아래에 HttpCat 패널을 띄운 모습](docs/screenshot.webp)
+![예시 쇼핑몰 아래에 HttpCat 패널을 띄우고 광고를 차단한 모습](docs/screenshot.webp)
 
 ## 기능
 
