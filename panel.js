@@ -341,6 +341,11 @@ function connect() {
       $("capture").checked = msg.tabs.includes(tabId);
       if (msg.reason && msg.tabId === tabId) $("captureLabel").title = `본문 기록이 꺼졌습니다: ${msg.reason}`;
     }
+    if (msg.type === "update") {
+      $("update").style.display = "";
+      $("update").textContent = `새 버전 ${msg.version}`;
+      $("update").title = "HttpCat 폴더의 update.bat을 더블클릭하세요. 누르면 안내를 엽니다.";
+    }
     if (msg.type === "body" && msg.id === selected) {
       body = msg;
       if (view === "content") renderDetail();
@@ -393,6 +398,7 @@ document.querySelectorAll("#tabs > button").forEach((b) => {
 $("showBlocked").onclick = () => { view = "blocked"; renderDetail(); };
 $("blockHost").onclick = () => blockHost(entries.get(selected));
 $("blockUrl").onclick = () => blockUrl(entries.get(selected));
+$("update").onclick = () => window.open("https://github.com/vmaooam/httpcat#업데이트");
 $("find").oninput = find;
 $("find").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) showFound(e.shiftKey ? -1 : 1); };
 $("findPrev").onclick = () => showFound(-1);

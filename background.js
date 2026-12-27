@@ -102,6 +102,55 @@ chrome.runtime.onConnect.addListener((port) => {
     if (msg.type === "getBody") port.postMessage({ type: "body", id: msg.id, body: bodies.get(msg.id) });
   });
   port.postMessage({ type: "init", entries, recording, captureTabs: [...captureTabs] });
+  checkUpdate(port);
+  reloadIfUpdated();
+});
+
+// ---- 업데이트 ----
+// 폴더로 설치한 확장은 자동 업데이트가 안 된다. 새 버전이 있는지만 알리고, 파일 교체는 update.bat이 한다.
+const MANIFEST_URL = "https://raw.githubusercontent.com/vmaooam/httpcat/main/manifest.json";
+const DAY = 24 * 60 * 60 * 1000;
+const VERSION = chrome.runtime.getManifest().version;
+
+function isNewer(a, b) {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  }
+  return false;
+}
+
+async function checkUpdate(port) {
+  let { latest = VERSION, checkedAt = 0 } = await chrome.storage.local.get(["latest", "checkedAt"]);
+  if (Date.now() - checkedAt > DAY) {
+    try {
+      latest = (await (await fetch(MANIFEST_URL, { credentials: "omit", cache: "no-store" })).json()).version;
+      await chrome.storage.local.set({ latest, checkedAt: Date.now() });
+    } catch {
+      return; // 오프라인이면 다음에 패널을 열 때 다시 확인한다.
+    }
+  }
+  if (isNewer(latest, VERSION) && ports.has(port)) port.postMessage({ type: "update", version: latest });
+}
+
+// 폴더의 파일이 바뀌었으면 스스로 새로고침하고, 열려 있던 패널을 다시 띄운다.
+async function reloadIfUpdated() {
+  const res = await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" }).catch(() => null);
+  const disk = await res?.json().catch(() => null);
+  if (!disk || disk.version === VERSION) return;
+  await chrome.storage.local.set({ reopen: { tabs: [...openTabs], windows: [...windows.keys()] } });
+  await Promise.all([...openTabs].map((tabId) =>
+    chrome.scripting.executeScript({ target: { tabId }, func: removePanel }).catch(() => {})));
+  chrome.runtime.reload();
+}
+
+setInterval(() => { if (ports.size) reloadIfUpdated(); }, 5000);
+
+chrome.storage.local.get("reopen").then(async ({ reopen }) => {
+  if (!reopen) return;
+  await chrome.storage.local.remove("reopen");
+  for (const id of reopen.tabs) showPanel(id).then(() => openTabs.add(id), () => {});
+  for (const id of reopen.windows) if (await chrome.tabs.get(id).catch(() => null)) openWindow(id);
 });
 
 // ---- 응답 본문 ----
