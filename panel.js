@@ -375,6 +375,7 @@ function showRecording(on) {
 }
 const send = (type) => port.postMessage({ type, tabId });
 
+$("version").textContent = `v${chrome.runtime.getManifest().version}`;
 $("start").onclick = () => send("start");
 $("stop").onclick = () => send("stop");
 $("clear").onclick = () => send("clear");
