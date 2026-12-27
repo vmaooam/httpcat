@@ -8,12 +8,12 @@ let entries = [];
 let nextId = 1;
 const active = new Map(); // requestId -> entry
 const openTabs = new Set(); // 하단 패널이 열린 탭
-const windows = new Map(); // tabId -> 그 탭의 독립창 windowId
+let win = null; // 독립창의 windowId를 주는 Promise. 창은 하나만 띄운다.
 const ports = new Set();
 
 // 서비스 워커가 30초 유휴로 종료되면 기록이 날아가므로, 필요한 동안만 깨워 둔다.
 setInterval(() => {
-  if (recording || entries.length || openTabs.size || windows.size) chrome.runtime.getPlatformInfo();
+  if (recording || entries.length || openTabs.size || win) chrome.runtime.getPlatformInfo();
 }, 20_000);
 
 function broadcast(msg) {
@@ -93,7 +93,7 @@ chrome.runtime.onConnect.addListener((port) => {
     if (msg.type === "close") hidePanel(msg.tabId);
     if (msg.type === "detach") {
       hidePanel(msg.tabId, true);
-      openWindow(msg.tabId);
+      openWindow();
     }
     if (msg.type === "capture") {
       msg.on ? captureTabs.add(msg.tabId) : captureTabs.delete(msg.tabId);
@@ -142,7 +142,7 @@ async function reloadIfUpdated() {
   const res = await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" }).catch(() => null);
   const disk = await res?.json().catch(() => null);
   if (!disk || disk.version === VERSION) return;
-  await chrome.storage.local.set({ reopen: { tabs: [...openTabs], windows: [...windows.keys()] } });
+  await chrome.storage.local.set({ reopen: { tabs: [...openTabs], windows: win ? [await win] : [] } });
   await Promise.all([...openTabs].map((tabId) =>
     chrome.scripting.executeScript({ target: { tabId }, func: removePanel }).catch(() => {})));
   chrome.runtime.reload();
@@ -154,7 +154,7 @@ chrome.storage.local.get("reopen").then(async ({ reopen }) => {
   if (!reopen) return;
   await chrome.storage.local.remove("reopen");
   for (const id of reopen.tabs) showPanel(id).then(() => openTabs.add(id), () => {});
-  for (const id of reopen.windows) if (await chrome.tabs.get(id).catch(() => null)) openWindow(id);
+  if (reopen.windows.length) openWindow();
 });
 
 // ---- 응답 본문 ----
@@ -324,31 +324,30 @@ function hidePanel(tabId, keepCapture) {
   chrome.scripting.executeScript({ target: { tabId }, func: removePanel }).catch(() => {});
 }
 
-async function openWindow(tabId) {
-  const win = await chrome.windows.create({ url: `panel.html?tab=${tabId}&win=1`, type: "popup", width: 1100, height: 600 });
-  windows.set(tabId, win.id);
+// 독립창은 하나만 띄우고, 어느 탭을 보여줄지는 창이 스스로 정한다(panel.js의 follow).
+async function openWindow() {
+  if (win) return chrome.windows.update(await win, { focused: true });
+  win = chrome.windows.create({ url: "panel.html?win=1", type: "popup", width: 1100, height: 600 }).then((w) => w.id);
 }
 
 async function toggle(tab) {
-  if (windows.has(tab.id)) return chrome.windows.update(windows.get(tab.id), { focused: true });
   if (openTabs.has(tab.id)) return hidePanel(tab.id);
+  if (win) return openWindow();
   try {
     await showPanel(tab.id);
     openTabs.add(tab.id);
   } catch {
     // chrome:// 나 웹스토어처럼 삽입이 금지된 페이지는 독립창으로 연다.
-    openWindow(tab.id);
+    openWindow();
   }
 }
 
 chrome.action.onClicked.addListener(toggle);
-chrome.windows.onRemoved.addListener((id) => {
-  for (const [tabId, winId] of windows) {
-    if (winId !== id) continue;
-    windows.delete(tabId);
-    captureTabs.delete(tabId);
-    syncDebugger();
-  }
+chrome.windows.onRemoved.addListener(async (id) => {
+  if (id !== (await win)) return;
+  win = null;
+  for (const tabId of captureTabs) if (!openTabs.has(tabId)) captureTabs.delete(tabId);
+  syncDebugger();
 });
 chrome.tabs.onRemoved.addListener((tabId) => openTabs.delete(tabId));
 chrome.tabs.onUpdated.addListener((tabId, info) => {

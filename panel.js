@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const tabId = Number(new URLSearchParams(location.search).get("tab")) || null;
+let tabId = Number(new URLSearchParams(location.search).get("tab")) || null; // 독립창에서는 보고 있는 탭을 따라 바뀐다
 const inWindow = new URLSearchParams(location.search).has("win");
 const MAX_ENTRIES = 2000;
 
@@ -9,6 +9,7 @@ let selected = null;
 let view = "headers";
 let blockRules = [];
 let port;
+let captureTabs = [];
 let body = null; // 마지막으로 받은 { id, body }
 
 // ---- 표시용 도우미 ----
@@ -51,7 +52,7 @@ function cells(e) {
 
 // ---- 목록 ----
 function matches(e) {
-  if (tabId && $("onlyTab").checked && e.tabId !== tabId) return false;
+  if ($("onlyTab").checked && e.tabId !== tabId) return false;
   const q = $("filter").value.trim().toLowerCase();
   return !q || cells(e).slice(4).join(" ").toLowerCase().includes(q);
 }
@@ -334,11 +335,13 @@ function connect() {
       msg.entries.forEach((e) => entries.set(e.id, e));
       rebuild();
       showRecording(msg.recording);
-      $("capture").checked = msg.captureTabs.includes(tabId);
+      captureTabs = msg.captureTabs;
+      $("capture").checked = captureTabs.includes(tabId);
     }
     if (msg.type === "recording") showRecording(msg.recording);
     if (msg.type === "capture") {
-      $("capture").checked = msg.tabs.includes(tabId);
+      captureTabs = msg.tabs;
+      $("capture").checked = captureTabs.includes(tabId);
       if (msg.reason && msg.tabId === tabId) $("captureLabel").title = `본문 기록이 꺼졌습니다: ${msg.reason}`;
     }
     if (msg.type === "update") {
@@ -383,16 +386,31 @@ $("close").onclick = () => (inWindow ? window.close() : send("close"));
 $("detach").style.display = inWindow ? "none" : "";
 $("detach").onclick = () => send("detach");
 if (inWindow) {
-  // 창이 여러 개일 때 어느 탭의 창인지 알 수 있게 제목에 표시한다.
   const setTitle = (tab) => { document.title = `HttpCat - ${tab.title || "새 탭"}`; };
-  chrome.tabs.get(tabId).then(setTitle, () => {});
+  // 마지막으로 쓴 브라우저 창에서 보고 있는 탭을 따라간다. 이 독립창 자신은 제외된다.
+  const follow = async () => {
+    const w = await chrome.windows.getLastFocused({ populate: true, windowTypes: ["normal"] }).catch(() => null);
+    const tab = w?.tabs.find((t) => t.active);
+    if (!tab || tab.id === tabId) return;
+    // 떠난 탭의 본문 기록은 끈다. 안 보는 탭에 디버깅 띠가 남지 않게 하기 위해서다.
+    if (captureTabs.includes(tabId)) port.postMessage({ type: "capture", tabId, on: false });
+    tabId = tab.id;
+    setTitle(tab);
+    $("capture").checked = captureTabs.includes(tabId);
+    if ($("onlyTab").checked && entries.get(selected)?.tabId !== tabId) {
+      selected = null;
+      renderDetail();
+    }
+    rebuild();
+  };
+  follow();
+  chrome.tabs.onActivated.addListener(follow);
+  chrome.windows.onFocusChanged.addListener(follow);
   chrome.tabs.onUpdated.addListener((id, _info, tab) => { if (id === tabId) setTitle(tab); });
 }
 $("filter").oninput = rebuild;
 $("onlyTab").onchange = rebuild;
-$("onlyTabLabel").style.display = tabId ? "" : "none";
 $("capture").onchange = () => port.postMessage({ type: "capture", tabId, on: $("capture").checked });
-$("captureLabel").style.display = tabId ? "" : "none";
 document.querySelectorAll("#tabs > button").forEach((b) => {
   b.onclick = () => { view = b.dataset.view; renderDetail(); };
 });
